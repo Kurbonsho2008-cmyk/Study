@@ -66,6 +66,11 @@ nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-wi
 .facts dt { flex: 0 0 38%; color: var(--hint); }
 .facts dd { flex: 1; min-width: 0; margin: 0; }
 .slim { min-height: 46px; padding: 8px 14px; }
+.find { display: flex; gap: 8px; margin-top: 16px; }
+.find input { flex: 1; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text); font: inherit; }
+.find input::placeholder { color: var(--hint); opacity: 1; }
+.find button { flex: none; padding: 0 16px; border-radius: 12px; font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.find button:disabled { color: var(--hint); }
 .wide { width: 100%; margin: 12px 0 0; }
 .wait { height: 60px; }
 .wait::before { content: ""; display: block; height: 14px; width: 62%; border-radius: 7px; background: var(--line); margin: 23px 14px; }
@@ -153,7 +158,7 @@ function applyTheme(theme) {
 
 // ---------- Данные ----------
 
-const state = { tab: 'due', subject: null, data: null, busy: false, problem: '', denied: false, log: null, logProblem: '', person: null };
+const state = { tab: 'due', subject: null, data: null, busy: false, problem: '', denied: false, log: null, logProblem: '', person: null, found: null, query: '', finding: false, findProblem: '' };
 const userId = (() => {
   try { return String(JSON.parse(new URLSearchParams(initData).get('user')).id); } catch (e) { return ''; }
 })();
@@ -211,6 +216,32 @@ async function loadLog() {
     state.logProblem = e.message;
   }
   if (state.tab === 'log') render();
+}
+
+async function find() {
+  const id = state.query.replace(/\s|^id/gi, '');
+  if (state.finding) return;
+  state.found = null;
+  state.findProblem = /^[1-9]\d{0,15}$/.test(id) ? '' : 'id состоит только из цифр, например 123456789.';
+  if (!state.findProblem) {
+    state.finding = true;
+    render();
+    try {
+      state.found = (await api('find', { userId: id })).person;
+    } catch (e) {
+      state.findProblem = e.message;
+    }
+    state.finding = false;
+    if (state.found && state.tab === 'log' && !state.person) return openPerson(state.found.id);
+  }
+  render();
+}
+
+function openPerson(id) {
+  listScroll = scrollY;
+  state.person = id;
+  render();
+  scrollTo(0, 0);
 }
 
 async function contact(userId) {
@@ -390,6 +421,9 @@ const appName = a => Object.prototype.hasOwnProperty.call(APPS, a) ? APPS[a] : a
 
 function logView() {
   let html = '<h1>Журнал</h1><p class="sub">Кто открывал приложение. Виден только главному аккаунту.</p>';
+  html += `<form class="find"><input id="find" inputmode="numeric" autocomplete="off" enterkeyhint="search" aria-label="Найти по id" placeholder="Найти по id" value="${esc(state.query)}">
+    <button ${state.finding ? 'disabled' : ''}>${state.finding ? 'Ищу…' : 'Найти'}</button></form>`;
+  if (state.findProblem) html += `<p class="sub bad" role="alert">${esc(state.findProblem)}</p>`;
   if (state.logProblem) html += `<p class="sub bad">${esc(state.logProblem)}</p>`;
   if (!state.log) return html + (state.logProblem ? '' : '<div class="list">' + '<div class="wait"></div>'.repeat(3) + '</div>');
   if (!state.log.length) return html + empty('Посещений пока нет', 'Они появятся после следующего открытия приложения.');
@@ -402,7 +436,7 @@ function logView() {
 const tgLink = name => `<a class="link" data-user="${esc(name)}" href="https://t.me/${esc(name)}" target="_blank" rel="noopener">@${esc(name)}</a>`;
 
 function personView(p) {
-  const d = p.visits[0].device;
+  const d = p.visits.length ? p.visits[0].device : {};
   const others = (p.names || []).filter(n => n !== p.username);
   const facts = (title, rows) => {
     const shown = rows.filter(r => r[1]);
@@ -417,7 +451,7 @@ function personView(p) {
       ['О себе', esc(p.bio)],
       ['Канал', p.channel && esc(p.channel) + (p.channelName ? ' ' + tgLink(p.channelName) : '')],
       ['Язык', p.language && esc(language(p.language))],
-      ['Premium', p.premium ? 'есть' : 'нет'],
+      ['Premium', p.premium === null ? '' : p.premium ? 'есть' : 'нет'],
       ['Бот может писать', p.canWrite && 'да'],
     ]) +
     (p.username ? '' : `<button class="act wide" data-contact="${esc(p.id)}">Прислать ссылку в чат с ботом</button>`) +
@@ -427,9 +461,10 @@ function personView(p) {
       ['Экран', esc(d.screen)],
       ['Часовой пояс', esc(d.zone)],
     ]) +
-    facts('Входы', [['Первый', moment(p.first)], ['Всего', String(p.count)]]) +
-    `<h2>История</h2>` + list(p.visits.map(v => `<div class="row slim"><span class="grow">${moment(v.at)}</span>
-      <span class="note${v.allowed ? '' : ' bad'}">${v.allowed ? esc(v.device.app ? appName(v.device.app) : 'вход') : 'отказ'}</span></div>`));
+    (p.visits.length ? facts('Входы', [['Первый', moment(p.first)], ['Всего', String(p.count)]]) + '<h2>История</h2>'
+      : '<p class="sub" style="margin-top:20px">Запускал бота, но приложение не открывал. Поэтому входов и устройства нет.</p>') +
+    (p.visits.length ? list(p.visits.map(v => `<div class="row slim"><span class="grow">${moment(v.at)}</span>
+      <span class="note${v.allowed ? '' : ' bad'}">${v.allowed ? esc(v.device.app ? appName(v.device.app) : 'вход') : 'отказ'}</span></div>`)) : '');
 }
 
 function footer() {
@@ -443,7 +478,8 @@ function footer() {
 function render() {
   const main = document.getElementById('main');
   const subject = subjects().find(s => s.id === state.subject);
-  const person = state.tab === 'log' && (state.log || []).find(p => p.id === state.person);
+  const person = state.tab === 'log' && ((state.log || []).find(p => p.id === state.person) || (state.found && state.found.id === state.person ? state.found : null));
+  const typing = document.activeElement && document.activeElement.id === 'find';
   document.getElementById('nav').hidden = !initData || state.denied;
   const isMain = Boolean(state.data && state.data.main);
   document.querySelector('[data-tab=log]').hidden = !isMain;
@@ -460,6 +496,8 @@ function render() {
       : '<h1>Загружаю…</h1><div class="list">' + '<div class="wait"></div>'.repeat(5) + '</div>';
   } else {
     main.innerHTML = (subject ? subjectView(subject) : person ? personView(person) : { due: dueView, subjects: subjectsView, grades: gradesView, log: logView }[state.tab]()) + (state.tab === 'log' ? '' : footer());
+    const field = typing && document.getElementById('find');
+    if (field) { field.focus(); field.setSelectionRange(field.value.length, field.value.length); }
   }
 }
 
@@ -490,13 +528,16 @@ document.addEventListener('click', e => {
     if (d.user ? post('web_app_open_tg_link', { path_full: '/' + d.user }) : post('web_app_open_link', { url: el.href })) e.preventDefault();
   } else if (d.tab) openTab(d.tab);
   else if (d.subject) { listScroll = scrollY; state.subject = d.subject; render(); scrollTo(0, 0); }
-  else if (d.person) { listScroll = scrollY; state.person = d.person; render(); scrollTo(0, 0); }
+  else if (d.person) openPerson(d.person);
   else if (d.contact) contact(d.contact);
   else if ('back' in d) openTab(state.tab);
   else if (d.offline) mark(d.offline, true);
   else if (d.online) mark(d.online, false);
   else if ('refresh' in d) load(Boolean(state.data));
 });
+
+document.addEventListener('input', e => { if (e.target.id === 'find') state.query = e.target.value; });
+document.addEventListener('submit', e => { e.preventDefault(); find(); });
 
 // Аватарка не загрузилась: под ней останется первая буква имени.
 document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
