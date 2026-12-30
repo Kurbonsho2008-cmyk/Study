@@ -244,12 +244,15 @@ function openPerson(id) {
   scrollTo(0, 0);
 }
 
-async function contact(userId) {
+async function contact(userId, button) {
+  button.disabled = true;
+  button.textContent = 'Открываю…';
   try {
     await api('contact', { userId });
-    toast('Ссылка в чате с ботом. Закрой приложение и нажми на имя.');
+    if (!post('web_app_close')) toast('Кнопка с профилем в чате с ботом.');
   } catch (e) {
-    toast('Не отправилось. ' + e.message);
+    toast('Не получилось. ' + e.message);
+    render();
   }
 }
 
@@ -454,7 +457,8 @@ function personView(p) {
       ['Premium', p.premium === null ? '' : p.premium ? 'есть' : 'нет'],
       ['Бот может писать', p.canWrite && 'да'],
     ]) +
-    (p.username ? '' : `<button class="act wide" data-contact="${esc(p.id)}">Прислать ссылку в чат с ботом</button>`) +
+    (p.username ? `<a class="act wide" style="display:grid;place-items:center" data-user="${esc(p.username)}" href="https://t.me/${esc(p.username)}" target="_blank" rel="noopener">Открыть чат</a>`
+      : `<button class="act wide" data-contact="${esc(p.id)}">Открыть профиль</button><p class="sub">У человека нет @username, поэтому приложение закроется, а в чате с ботом появится кнопка «Открыть профиль».</p>`) +
     facts('Последнее устройство', [
       ['Telegram', d.app && esc(appName(d.app)) + (d.version ? ', Mini Apps ' + esc(d.version) : '')],
       ['Система', esc(d.system)],
@@ -529,7 +533,7 @@ document.addEventListener('click', e => {
   } else if (d.tab) openTab(d.tab);
   else if (d.subject) { listScroll = scrollY; state.subject = d.subject; render(); scrollTo(0, 0); }
   else if (d.person) openPerson(d.person);
-  else if (d.contact) contact(d.contact);
+  else if (d.contact) contact(d.contact, el);
   else if ('back' in d) openTab(state.tab);
   else if (d.offline) mark(d.offline, true);
   else if (d.online) mark(d.online, false);
